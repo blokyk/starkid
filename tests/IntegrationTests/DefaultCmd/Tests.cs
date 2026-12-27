@@ -35,6 +35,28 @@ public class Tests
         Assert.True(App.WithHidden.SomeFlag);
     }
 
+    [Theory]
+    [InlineData("--unknown")]
+    [InlineData("-z")]
+    public void UnknownOptionsAreNotParamsArguments(string option) {
+        int status = StarKidProgram.TestMain(["with-hidden", "first", option], out var stdout, out var stderr);
+
+        Assert.Equal(1, status);
+        Assert.Empty(stdout);
+        Assert.Contains(option, stderr);
+    }
+
+    [Theory]
+    [InlineData("--unknown")]
+    [InlineData("-z")]
+    public void OptionLikeParamsArgumentsAreAllowedAfterDoubleDash(string file) {
+        int status = StarKidProgram.TestMain(["with-hidden", "first", "--", file], out var stdout, out var stderr);
+
+        Assert.Equal(0, status);
+        Assert.Empty(stderr);
+        Assert.Equal($"first, {file}\n", stdout);
+    }
+
     [Fact]
     public void DefaultIsInvokedWithoutName() {
         StarKidProgram.TestMain(["with-visible", "45"], out var stdout, out var stderr);
