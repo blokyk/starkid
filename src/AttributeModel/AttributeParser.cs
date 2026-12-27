@@ -69,17 +69,8 @@ internal class AttributeParser
         if (attrSyntax is not AttributeSyntax { ArgumentList.Arguments: { Count: 1 } argList })
             return false;
 
-        if (!TryGetNameOfArg(argList[0].Expression, out var parserName)) {
-            addDiagnostic(
-                Diagnostic.Create(
-                    Diagnostics.ParseWithMustBeNameOfExpr,
-                    SyntaxUtils.GetApplicationLocation(attr),
-                    argList[0].Expression
-                )
-            );
-
+        if (!TryGetNameOfArg(attr, argList[0].Expression, Diagnostics.ParseWithMustBeNameOfExpr, addDiagnostic, out var parserName))
             return false;
-        }
 
         parseWithAttr = new ParseWithAttribute(parserName);
 
@@ -93,17 +84,8 @@ internal class AttributeParser
         if (attrSyntax is not AttributeSyntax { ArgumentList.Arguments: { Count: 1 or 2 } argList })
             return false;
 
-        if (!TryGetNameOfArg(argList[0].Expression, out var validatorName)) {
-            addDiagnostic(
-                Diagnostic.Create(
-                    Diagnostics.ValidateWithMustBeNameOfExpr,
-                    SyntaxUtils.GetApplicationLocation(attr),
-                    argList[0].Expression
-                )
-            );
-
+        if (!TryGetNameOfArg(attr, argList[0].Expression, Diagnostics.ValidateWithMustBeNameOfExpr, addDiagnostic, out var validatorName))
             return false;
-        }
 
         if (!TryGetProp<string?>(attr, nameof(ValidateWithAttribute.ErrorMessage), SpecialType.System_String, null, out var msg))
             return false;
@@ -120,17 +102,8 @@ internal class AttributeParser
         if (attrSyntax is not AttributeSyntax { ArgumentList.Arguments: { Count: 1 or 2 } argList })
             return false;
 
-        if (!TryGetNameOfArg(argList[0].Expression, out var propertyName)) {
-            addDiagnostic(
-                Diagnostic.Create(
-                    Diagnostics.ValidatePropMustBeNameOfExpr,
-                    SyntaxUtils.GetApplicationLocation(attr),
-                    argList[0].Expression
-                )
-            );
-
+        if (!TryGetNameOfArg(attr, argList[0].Expression, Diagnostics.ValidatePropMustBeNameOfExpr, addDiagnostic, out var propertyName))
             return false;
-        }
 
         var expectedValue = true;
         if (argList.Count == 2) {
@@ -146,25 +119,27 @@ internal class AttributeParser
         return true;
     }
 
-    private static bool TryGetNameOfArg(ExpressionSyntax expr, [NotNullWhen(true)] out ExpressionSyntax? nameExpr) {
+    private static bool TryGetNameOfArg(
+        AttributeData attr, ExpressionSyntax expr, DiagnosticDescriptor diagnostic,
+        Action<Diagnostic> addDiagnostic, [NotNullWhen(true)] out ExpressionSyntax? nameExpr
+    ) {
         nameExpr = null;
 
-        if (expr is not InvocationExpressionSyntax { ArgumentList.Arguments: [ var arg ] } methodCallSyntax)
-            return false;
+        if (expr is InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" } } call) {
+            var args = call.ArgumentList.Arguments;
 
-        // technically, the proper way to do this is
-        //     SyntaxFacts.GetContextualKeywordKind(nameofSyntax.Identifier.ValueText)
-        //  == SyntaxKind.NameOfKeyword
-        if (methodCallSyntax.Expression is not IdentifierNameSyntax { Identifier.Text: "nameof" } nameofSyntax)
-            return false;
+            // Let the compiler report the missing argument while the user is typing nameof().
+            if (args.Count == 0)
+                return false;
 
-        nameExpr = arg?.Expression switch {
-            MemberAccessExpressionSyntax maes => maes,
-            NameSyntax name => name,
-            _ => null
-        };
+            if (args is [ var arg ] && arg.Expression is MemberAccessExpressionSyntax or NameSyntax) {
+                nameExpr = arg.Expression;
+                return true;
+            }
+        }
 
-        return nameExpr is not null;
+        addDiagnostic(Diagnostic.Create(diagnostic, SyntaxUtils.GetApplicationLocation(attr), expr));
+        return false;
     }
 
     public static bool TryGetCtorArg<T>(AttributeData attrib, int ctorIdx, SpecialType type, [NotNullWhen(true)] out T? val) {
