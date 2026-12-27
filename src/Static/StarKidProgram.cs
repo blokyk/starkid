@@ -118,10 +118,13 @@ partial class StarKidProgram
                 }
             }
 
+            // A params array must not swallow unknown options. After --,
+            // option-like file names are ordinary arguments again.
+            if (mightBeOpt && ArgSlotsLeft == 0)
+                return PrintHelpString("Command '" + _currCmdName + "' doesn't have any option named '{0}'", arg);
+
             if (TryAddPosArg(arg))
                 argCount++;
-            else if (mightBeOpt)
-                return PrintHelpString("Command '" + _currCmdName + "' doesn't have any option named '{0}'", arg);
             else
                 return PrintHelpString("Couldn't understand '{0}' in this context", rawArg);
         }
