@@ -433,17 +433,17 @@ Validator methods come in two variants as well:
 
 Those have similar tradeoffs to `TryParse`/`Parse` in `ParseWith`
 attributes, except that the `ValidateWith` attribute accepts an
-optional message to be displayed when the validation fails. Thus,
-you can easily re-use validators for different members and still
-get complete control over error messages. For example:
+optional `ErrorMessage` to display when validation fails. Use `{0}` in
+the message to include the parsed value passed to the validator.
+For example:
 
 ```csharp
 [Option("framework", 'f')]
-[ValidateWith(nameof(IntIsPositive), "Framework version must be positive.")]
+[ValidateWith(nameof(IntIsPositive), ErrorMessage = "Framework version must be positive, got {0}.")]
 public static int frameworkVersion;
 
 [Option("rank", 'k')]
-[ValidateWith(nameof(IntIsPositive), "Negative rank values are not supported anymore.")]
+[ValidateWith(nameof(IntIsPositive), ErrorMessage = "Negative rank values are not supported anymore.")]
 public static int rankMagnitude;
 ```
 

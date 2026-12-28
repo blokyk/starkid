@@ -50,7 +50,7 @@ public partial class ErrorTests
             Assert.Empty(stdout);
             Assert.StartsWith(
                 "Expression '-5' is not a valid value for option '--validator-with-message-opt': " +
-                "Number must be positive",
+                "Number must be positive, got -5",
                 stderr
             );
         }

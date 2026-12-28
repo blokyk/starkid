@@ -355,6 +355,18 @@ partial class StarKidProgram
     private static void ThrowOptionAlreadySpecified(string optName)
         => ExitWithError("Option '{0}' has already been specified", optName);
 
+    private static string? FormatValidationMessage(string? message, object? value) {
+        if (message is null)
+            return null;
+
+        try {
+            return string.Format(message, value);
+        } catch (FormatException) {
+            // Existing messages may contain literal braces.
+            return message;
+        }
+    }
+
     private static T ThrowIfNotValid<T>(T val, Action<T> isValid, string argName, string? message, [CallerArgumentExpression("isValid")] string funcName = "") {
         try {
             isValid(val);
@@ -363,7 +375,7 @@ partial class StarKidProgram
             throw;
         }
         catch (Exception) when (message != null) {
-            throw new Exception(message);
+            throw new Exception(FormatValidationMessage(message, val));
         } catch {
             // if there's no message, the caller will handle the exception itself
             throw;
@@ -381,7 +393,7 @@ partial class StarKidProgram
             throw;
         }
         catch (Exception) when (message != null) {
-            throw new Exception(message);
+            throw new Exception(FormatValidationMessage(message, val));
         } catch {
             throw;
         }
@@ -404,7 +416,7 @@ partial class StarKidProgram
             throw;
         }
         catch (Exception) when (message != null) {
-            throw new Exception(message);
+            throw new Exception(FormatValidationMessage(message, val));
         } catch {
             throw;
         }
@@ -426,7 +438,7 @@ partial class StarKidProgram
             throw;
         }
         catch (Exception) when (message != null) {
-            throw new Exception(message);
+            throw new Exception(FormatValidationMessage(message, val));
         } catch {
             throw;
         }
@@ -436,14 +448,14 @@ partial class StarKidProgram
 
     private static T ThrowIfNotValid<T>(T val, Func<T, bool> isValid, string argName, string? message, [CallerArgumentExpression("isValid")] string funcExpr = "") {
         if (!isValid(val))
-            throw new Exception(message ?? "'" + funcExpr + "' was false");
+            throw new Exception(FormatValidationMessage(message, val) ?? "'" + funcExpr + "' was false");
 
         return val;
     }
 
     private static T? ThrowIfNotValidNullable<T>(T? val, Func<T, bool> isValid, string argName, string? message, [CallerArgumentExpression("isValid")] string funcExpr = "") {
         if (val is not null && !isValid(val))
-            throw new Exception(message ?? "'" + funcExpr + "' was false");
+            throw new Exception(FormatValidationMessage(message, val) ?? "'" + funcExpr + "' was false");
 
         return val;
     }
@@ -456,7 +468,7 @@ partial class StarKidProgram
         [CallerArgumentExpression("isValid")] string funcExpr = ""
     ) where T : struct {
         if (val.HasValue && !isValid(val.Value))
-            throw new Exception(message ?? "'" + funcExpr + "' was false");
+            throw new Exception(FormatValidationMessage(message, val) ?? "'" + funcExpr + "' was false");
 
         return val;
     }
@@ -469,7 +481,7 @@ partial class StarKidProgram
         [CallerArgumentExpression("isValid")] string funcExpr = ""
     ) where T : struct {
         if (!isValid(val))
-            throw new Exception(message ?? "'" + funcExpr + "' was false");
+            throw new Exception(FormatValidationMessage(message, val) ?? "'" + funcExpr + "' was false");
 
         return val;
     }

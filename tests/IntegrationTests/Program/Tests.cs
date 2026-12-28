@@ -33,6 +33,24 @@ public class Tests
     static void SetField(string s, object? value)
         => typeof(StarKidProgram).GetField(s, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static)!.SetValue(null, value);
 
+    public class ValidationMessages {
+        [Theory]
+        [InlineData("Invalid value", "Invalid value")]
+        [InlineData("Choose from {red, blue}", "Choose from {red, blue}")]
+        [InlineData("Invalid value '{0}'", "Invalid value '{1}'")]
+        public void BooleanValidator(string message, string expected) {
+            var error = Assert.Throws<Exception>(() => pThrowIfNotValid("{1}", _ => false, "color", message));
+            Assert.Equal(expected, error.Message);
+        }
+
+        [Fact]
+        public void ThrowingValidatorWithNullableValue() {
+            static void Reject(int value) => throw new ArgumentException();
+            var error = Assert.Throws<Exception>(() => pThrowIfNotValidNullable<int>(7, Reject, "id", "Invalid ID {0:D3}"));
+            Assert.Equal("Invalid ID 007", error.Message);
+        }
+    }
+
     public class AsBool {
         [Theory]
         [InlineData("true"), InlineData("True"), InlineData(null)]
