@@ -87,14 +87,41 @@ internal static class SymbolUtils
             _ => symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
         };
 
-    public static bool IsInterfaceOn(this INamedTypeSymbol baseType, INamedTypeSymbol derived) {
+    public static bool IsInterfaceOn(this INamedTypeSymbol baseType, ITypeSymbol derived) {
         if (baseType.TypeKind is not TypeKind.Interface)
             return false;
 
-        return derived.AllInterfaces.Contains(baseType, SymbolEqualityComparer.Default);
+        foreach (var iface in derived.AllInterfaces) {
+            if (Equals(baseType, iface))
+                return true;
+
+            if (!baseType.IsGenericType || !Equals(baseType.OriginalDefinition, iface.OriginalDefinition))
+                continue;
+
+            var typeParams = baseType.OriginalDefinition.TypeParameters;
+            var matches = true;
+
+            for (int i = 0; i < typeParams.Length; i++) {
+                var bArg = baseType.TypeArguments[i];
+                var dArg = iface.TypeArguments[i];
+                matches = typeParams[i].Variance switch {
+                    VarianceKind.Out => Equals(bArg, dArg) || (!bArg.IsValueType && !dArg.IsValueType && bArg.IsBaseOrInterfaceOf(dArg)),
+                    VarianceKind.In => Equals(bArg, dArg) || (!bArg.IsValueType && !dArg.IsValueType && dArg.IsBaseOrInterfaceOf(bArg)),
+                    _ => Equals(bArg, dArg)
+                };
+
+                if (!matches)
+                    break;
+            }
+
+            if (matches)
+                return true;
+        }
+
+        return false;
     }
 
-    public static bool IsBaseOf(this INamedTypeSymbol baseType, INamedTypeSymbol derived) {
+    public static bool IsBaseOf(this INamedTypeSymbol baseType, ITypeSymbol derived) {
         if (baseType.TypeKind is not TypeKind.Class)
             return false;
 
@@ -108,27 +135,25 @@ internal static class SymbolUtils
         return current is not null;
     }
 
-    public static bool IsSelfOrBaseOrInterfaceOf(this ITypeSymbol baseType, ITypeSymbol derivedType) {
-        if (baseType is not INamedTypeSymbol @base || derivedType is not INamedTypeSymbol derived)
-            return Equals(baseType, derivedType);
+    public static bool IsSelfOrBaseOrInterfaceOf(this ITypeSymbol baseType, ITypeSymbol derivedType)
+        => Equals(baseType, derivedType) || baseType.IsBaseOrInterfaceOf(derivedType);
 
-        if (@base.TypeKind is TypeKind.Struct)
-            return derived.TypeKind is TypeKind.Struct && Equals(@base, derived);
+    public static bool IsBaseOrInterfaceOf(this ITypeSymbol baseType, ITypeSymbol derivedType) {
+        if (derivedType is IArrayTypeSymbol derivedArr) {
+            if (baseType is IArrayTypeSymbol baseArr) {
+                return baseArr.Rank == derivedArr.Rank
+                    && !baseArr.ElementType.IsValueType
+                    && !derivedArr.ElementType.IsValueType
+                    && baseArr.ElementType.IsBaseOrInterfaceOf(derivedArr.ElementType);
+            }
 
-        switch (derived.TypeKind) {
-            case TypeKind.Struct:
-            case TypeKind.Interface:
-                return Equals(@base, derived)
-                    || @base.IsInterfaceOn(derived);
-            case TypeKind.Class:
-                return @base.Equals(derived)
-                    || @base.IsBaseOrInterfaceOf(derived);
-            default:
-                return false;
+            return baseType is INamedTypeSymbol arrBase && arrBase.TypeKind switch {
+                TypeKind.Class => arrBase.IsBaseOf(derivedArr),
+                TypeKind.Interface => arrBase.IsInterfaceOn(derivedArr),
+                _ => false
+            };
         }
-    }
 
-    public static bool IsBaseOrInterfaceOf(this ITypeSymbol baseType, ITypeSymbol derivedType)  {
         if (baseType is not INamedTypeSymbol @base || derivedType is not INamedTypeSymbol derived)
             return false;
 
@@ -138,8 +163,15 @@ internal static class SymbolUtils
 
         switch (derived.TypeKind) {
             case TypeKind.Struct:
+            case TypeKind.Enum:
+                return @base.TypeKind switch {
+                    TypeKind.Class => @base.IsBaseOf(derived),
+                    TypeKind.Interface => @base.IsInterfaceOn(derived),
+                    _ => false
+                };
             case TypeKind.Interface:
-                return @base.IsInterfaceOn(derived);
+                return @base.SpecialType is SpecialType.System_Object
+                    || @base.IsInterfaceOn(derived);
             case TypeKind.Class:
                 switch (@base.TypeKind) {
                     case TypeKind.Class:
@@ -152,6 +184,69 @@ internal static class SymbolUtils
             default:
                 return false;
         }
+    }
+
+    public static bool TryConstructGenericMethod(
+        this IMethodSymbol method,
+        ITypeSymbol typeArg,
+        Compilation compilation,
+        [NotNullWhen(true)] out IMethodSymbol? constructed
+    ) {
+        constructed = null;
+
+        if (!method.IsGenericMethod || method.Arity != 1)
+            return false;
+
+        if (typeArg.SpecialType is SpecialType.System_Void
+         || typeArg.IsRefLikeType
+         || typeArg is IPointerTypeSymbol or IFunctionPointerTypeSymbol)
+            return false;
+
+        if (typeArg.IsReferenceType && typeArg.NullableAnnotation == NullableAnnotation.Annotated)
+            typeArg = typeArg.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+        var tp = method.TypeParameters[0];
+
+        if (tp.HasReferenceTypeConstraint && !typeArg.IsReferenceType)
+            return false;
+
+        if (tp.HasUnmanagedTypeConstraint && !typeArg.IsUnmanagedType)
+            return false;
+
+        if (tp.HasValueTypeConstraint && (!typeArg.IsValueType || IsNullableValue(typeArg)))
+            return false;
+
+        if (tp.HasNotNullConstraint && IsNullable(typeArg))
+            return false;
+
+        if (tp.HasConstructorConstraint
+         && !typeArg.IsValueType
+         && (typeArg is not INamedTypeSymbol nt
+             || nt.IsAbstract
+             || !nt.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public)))
+            return false;
+
+        static ITypeSymbol substitute(ITypeSymbol type, ITypeParameterSymbol param, ITypeSymbol arg) {
+            if (Equals(type, param))
+                return arg;
+
+            if (type is INamedTypeSymbol { IsGenericType: true } named) {
+                var newArgs = named.TypeArguments.Select(a => substitute(a, param, arg)).ToArray();
+                return named.OriginalDefinition.Construct(newArgs);
+            }
+
+            return type;
+        }
+
+        foreach (var rawConstraint in tp.ConstraintTypes) {
+            var constraint = substitute(rawConstraint, tp, typeArg);
+            var conv = compilation.ClassifyConversion(typeArg, constraint);
+            if (!(conv.IsIdentity || (conv.IsImplicit && (conv.IsReference || conv.IsBoxing))))
+                return false;
+        }
+
+        constructed = method.Construct(typeArg);
+        return true;
     }
 
     public static string? GetDefaultValue(ISymbol symbol) {

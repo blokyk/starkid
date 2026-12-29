@@ -8,8 +8,8 @@ public class ValidatorFinder
 {
     private readonly Action<Diagnostic> addDiagnostic;
 
-    private readonly Cache<ValidateWithAttribute, ITypeSymbol, ValidatorInfo> _attrValidatorMethodCache;
-    private readonly Cache<ValidatePropAttribute, ITypeSymbol, ValidatorInfo> _attrValidatorPropCache;
+    private readonly Cache<ValidateWithAttribute, (ITypeSymbol Type, bool AllowElementWise), ValidatorInfo> _attrValidatorMethodCache;
+    private readonly Cache<ValidatePropAttribute, (ITypeSymbol Type, bool AllowElementWise), ValidatorInfo> _attrValidatorPropCache;
     private readonly Cache<ITypeSymbol, ITypeSymbol, bool> _implicitConversionsCache;
 
     private readonly Compilation _compilation;
@@ -18,16 +18,21 @@ public class ValidatorFinder
         this.addDiagnostic = addDiagnostic;
         _compilation = compilation;
 
+        var typeKeyComparer = new TupleComparer<ITypeSymbol, bool>(
+            SymbolEqualityComparer.Default,
+            EqualityComparer<bool>.Default
+        );
+
         _attrValidatorMethodCache = new(
             EqualityComparer<ValidateWithAttribute>.Default,
-            SymbolEqualityComparer.Default,
-            GetValidatorMethodCore
+            typeKeyComparer,
+            (attr, key) => GetValidatorMethodCore(attr, key.Type, key.AllowElementWise)
         );
 
         _attrValidatorPropCache = new(
             EqualityComparer<ValidatePropAttribute>.Default,
-            SymbolEqualityComparer.Default,
-            GetValidatorPropertyCore
+            typeKeyComparer,
+            (attr, key) => GetValidatorPropertyCore(attr, key.Type, key.AllowElementWise)
         );
 
         _implicitConversionsCache = new(
@@ -37,8 +42,8 @@ public class ValidatorFinder
         );
     }
 
-    public bool TryGetValidator(ValidateWithAttribute attr, ITypeSymbol argType, out ValidatorInfo validator) {
-        validator = _attrValidatorMethodCache.GetValue(attr, argType) with { Message = attr.ErrorMessage };
+    public bool TryGetValidator(ValidateWithAttribute attr, ITypeSymbol argType, out ValidatorInfo validator, bool allowElementWise = true) {
+        validator = _attrValidatorMethodCache.GetValue(attr, (argType, allowElementWise)) with { Message = attr.ErrorMessage };
 
         if (validator is not ValidatorInfo.Invalid invalidValidator)
             return true;
@@ -54,8 +59,8 @@ public class ValidatorFinder
         return false;
     }
 
-    public bool TryGetValidator(ValidatePropAttribute attr, ITypeSymbol argType, out ValidatorInfo validator) {
-        validator = _attrValidatorPropCache.GetValue(attr, argType) with { Message = attr.ErrorMessage };
+    public bool TryGetValidator(ValidatePropAttribute attr, ITypeSymbol argType, out ValidatorInfo validator, bool allowElementWise = true) {
+        validator = _attrValidatorPropCache.GetValue(attr, (argType, allowElementWise)) with { Message = attr.ErrorMessage };
 
         if (validator is not ValidatorInfo.Invalid invalidValidator)
             return true;
@@ -71,7 +76,7 @@ public class ValidatorFinder
         return false;
     }
 
-    ValidatorInfo GetValidatorMethodCore(ValidateWithAttribute attr, ITypeSymbol operandType) {
+    ValidatorInfo GetValidatorMethodCore(ValidateWithAttribute attr, ITypeSymbol operandType, bool allowElementWise) {
         if (operandType is not (INamedTypeSymbol or IArrayTypeSymbol))
             return new ValidatorInfo.Invalid(Diagnostics.UnvalidatableType, operandType.GetErrorName());
 
@@ -86,7 +91,7 @@ public class ValidatorFinder
 
             candidateMethods++;
 
-            if (TryGetValidatorFromMethod(method, operandType, out validator))
+            if (TryGetValidatorFromMethod(method, operandType, allowElementWise, out validator))
                 return validator;
         }
 
@@ -114,17 +119,19 @@ public class ValidatorFinder
     private ArgTypeRelation ClassifyTypeRelation(
         ITypeSymbol srcType,
         ITypeSymbol dstType,
-        Func<ITypeSymbol, ITypeSymbol, bool> areCompatible
+        Func<ITypeSymbol, ITypeSymbol, bool> areCompatible,
+        bool allowElementWise = true
     ) {
         if (srcType is not (INamedTypeSymbol or IArrayTypeSymbol)
          || dstType is not (INamedTypeSymbol or IArrayTypeSymbol))
             return ArgTypeRelation.Unvalidatable;
 
-        if (areCompatible(srcType, dstType))
+        if (areCompatible(srcType.UnwrapNullable(), dstType))
             return ArgTypeRelation.DirectlyCompatible;
 
-        if (srcType is IArrayTypeSymbol { ElementType: var itemType }
-         && areCompatible(itemType, dstType))
+        if (allowElementWise
+         && srcType is IArrayTypeSymbol { ElementType: var itemType }
+         && areCompatible(itemType.UnwrapNullable(), dstType))
             return ArgTypeRelation.ElementWiseOnly;
 
         return ArgTypeRelation.IncompatibleTypes;
@@ -133,6 +140,7 @@ public class ValidatorFinder
     bool TryGetValidatorFromMethod(
         IMethodSymbol method,
         ITypeSymbol operandType,
+        bool allowElementWise,
         out ValidatorInfo validator
     ) {
         if (method.MethodKind != MethodKind.Ordinary) {
@@ -162,15 +170,6 @@ public class ValidatorFinder
             return false;
         }
 
-        // if it's an instance of Nullable<T>, unwrap it first
-        if (operandType is INamedTypeSymbol {
-                    ConstructedFrom.SpecialType: SpecialType.System_Nullable_T,
-                    TypeArguments: [var innerOperandType]
-                }
-        ) {
-            operandType = innerOperandType;
-        }
-
         if (method.IsGenericMethod) {
             // if this validator has more than one type param, then we can't do anything
             // with it right now (cf #43)
@@ -182,19 +181,29 @@ public class ValidatorFinder
                 return false;
             }
 
-            // fixme: this isn't correct for repeatable arguments
-            // assume the type parameter is supposed to be the symbol's type; so, we do
-            // the rest of the checks with that assumption by substituting the type param
-            // with the symbol's type
-            var typeArg
-                = operandType is IArrayTypeSymbol { ElementType: var elemType }
-                ? elemType
-                : operandType;
-            method = method.Construct(typeArg);
+            IMethodSymbol? constructed = null;
+
+            if (allowElementWise && operandType is IArrayTypeSymbol { ElementType: var elemType }) {
+                if (method.TryConstructGenericMethod(elemType.UnwrapNullable(), _compilation, out var elemConstructed)
+                 && ClassifyTypeRelation(operandType, elemConstructed.Parameters[0].Type, _implicitConversionsCache.GetValue, allowElementWise: true)
+                    is ArgTypeRelation.DirectlyCompatible or ArgTypeRelation.ElementWiseOnly) {
+                    constructed = elemConstructed;
+                }
+            }
+
+            if (constructed is null && !method.TryConstructGenericMethod(operandType.UnwrapNullable(), _compilation, out constructed)) {
+                validator = new ValidatorInfo.Invalid(
+                    Diagnostics.ValidatorWrongParameter,
+                    operandType.GetErrorName()
+                );
+                return false;
+            }
+
+            method = constructed;
         }
 
         bool elementWise = false;
-        switch (ClassifyTypeRelation(operandType, method.Parameters[0].Type, _implicitConversionsCache.GetValue)) {
+        switch (ClassifyTypeRelation(operandType, method.Parameters[0].Type, _implicitConversionsCache.GetValue, allowElementWise)) {
             case ArgTypeRelation.DirectlyCompatible:
                 break;
             case ArgTypeRelation.ElementWiseOnly:
@@ -216,22 +225,36 @@ public class ValidatorFinder
                 return false;
         }
 
+        var validatedType
+            = elementWise && operandType is IArrayTypeSymbol { ElementType: var itemTargetType }
+            ? itemTargetType
+            : operandType;
+        var unwrappedValType = validatedType.UnwrapNullable();
+        var paramType = method.Parameters[0].Type;
+        var conv = _compilation.ClassifyConversion(unwrappedValType, paramType);
+        var canUseMethodGroup
+            = conv.IsIdentity
+            || (conv.IsImplicit && conv.IsReference)
+            || (SymbolUtils.IsNullableValue(validatedType) && SymbolUtils.Equals(validatedType, paramType));
+        var wrapperArgType
+            = canUseMethodGroup
+            ? null
+            : MinimalTypeInfo.FromSymbol(unwrappedValType).FullName;
+
         var minMethodInfo = MinimalMethodInfo.FromSymbol(method);
 
-        var containingTypeFullName = SymbolInfoCache.GetFullTypeName(method.ContainingType);
-
         if (method.ReturnsVoid) {
-            var methodName = minMethodInfo.ToString();
-
             validator = new ValidatorInfo.Method.Exception(minMethodInfo) {
-                IsElementWiseValidator = elementWise
+                IsElementWiseValidator = elementWise,
+                WrapperArgType = wrapperArgType
             };
             return true;
         }
 
         if (minMethodInfo.ReturnType.SpecialType == SpecialType.System_Boolean) {
             validator = new ValidatorInfo.Method.Bool(minMethodInfo) {
-                IsElementWiseValidator = elementWise
+                IsElementWiseValidator = elementWise,
+                WrapperArgType = wrapperArgType
             };
             return true;
         }
@@ -244,7 +267,7 @@ public class ValidatorFinder
         return false;
     }
 
-    ValidatorInfo GetValidatorPropertyCore(ValidatePropAttribute attr, ITypeSymbol operandType) {
+    ValidatorInfo GetValidatorPropertyCore(ValidatePropAttribute attr, ITypeSymbol operandType, bool allowElementWise) {
         if (operandType is not (INamedTypeSymbol or IArrayTypeSymbol))
             return new ValidatorInfo.Invalid(Diagnostics.UnvalidatableType, operandType.GetErrorName());
 
@@ -258,13 +281,14 @@ public class ValidatorFinder
         }
 
         // we return even if it's invalid because it'll probably have the most useful error message
-        return GetValidatorFromProperty(propSymbol, attr.ExpectedValue, operandType);
+        return GetValidatorFromProperty(propSymbol, attr.ExpectedValue, operandType, allowElementWise);
     }
 
     ValidatorInfo GetValidatorFromProperty(
         IPropertySymbol prop,
         bool expectedValue,
-        ITypeSymbol argType
+        ITypeSymbol argType,
+        bool allowElementWise
     ) {
         if (prop.Type.SpecialType is not SpecialType.System_Boolean) {
             return new ValidatorInfo.Invalid(
@@ -292,7 +316,7 @@ public class ValidatorFinder
                 return targetType.IsSelfOrBaseOrInterfaceOf(argType);
             };
 
-        switch (ClassifyTypeRelation(argType, targetType, reverseBaseOf)) {
+        switch (ClassifyTypeRelation(argType, targetType, reverseBaseOf, allowElementWise)) {
             case ArgTypeRelation.DirectlyCompatible:
                 return new ValidatorInfo.Property(prop.Name, expectedValue, MinimalMemberInfo.FromSymbol(prop));
             case ArgTypeRelation.ElementWiseOnly:

@@ -1,6 +1,7 @@
 #pragma warning disable RCS1197 // Optimize StringBuilder call
 
 using StarKid.Generator.CommandModel;
+using StarKid.Generator.SymbolModel;
 
 namespace StarKid.Generator.CodeGeneration;
 
@@ -184,8 +185,13 @@ partial class StarKidProgram
 
         string stmt;
         if (isOptRepeatable) {
+            var elemType = ((MinimalArrayTypeInfo)opt.Type).ElementType;
+            var elemTypeName
+                = elemType.FullName
+                + (elemType.IsNullable && elemType is not MinimalNullableValueTypeInfo ? "?" : "");
+
             sb.Append(@"
-        private static List<").Append(opt.Parser.TargetType.FullName).Append("> ")
+        private static List<").Append(elemTypeName).Append("> ")
             .Append(opt.BackingSymbol.Name).Append("Builder = new();");
 
             stmt = opt.BackingSymbol.Name + "Builder.Add(" + expr + ")";
@@ -254,7 +260,7 @@ partial class StarKidProgram
                 continue;
 
             var validatingExpr = CodegenHelpers.GetValidatingExpression(
-                opt.BackingSymbol.Name + "Builder",
+                opt.BackingSymbol.Name + "Builder.ToArray()",
                 opt.Name,
                 opt.Type.IsNullable,
                 opt.Validators.Where(v => !v.IsElementWiseValidator)
@@ -273,7 +279,7 @@ partial class StarKidProgram
 
             sb.Append(@"try {
                 ").Append(fieldPrefix).Append(opt.BackingSymbol.Name).Append(" = ")
-                .Append(validatingExpr).Append(@".ToArray();
+                .Append(validatingExpr).Append(@";
             } catch (Exception e) {
                 if (_displayHelp)
                     return;

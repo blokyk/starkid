@@ -12,25 +12,40 @@ internal static class CodegenHelpers
             ? ""
             : "using " + String.Join(";\nusing ", usings) + ";\n\n";
 
-    public static string GetFullExpression(Argument arg)
-        => GetValidatingExpression(
+    public static string GetFullExpression(Argument arg) {
+        var validators
+            = arg.IsParams
+            ? arg.Validators.Where(v => v.IsElementWiseValidator)
+            : arg.Validators;
+        var isNullable
+            = arg.IsParams && arg.Type is MinimalArrayTypeInfo arrType
+            ? arrType.ElementType.IsNullable
+            : arg.Type.IsNullable;
+
+        return GetValidatingExpression(
             GetParsingExpression(arg.Parser, arg.DefaultValueExpr),
             arg.Name,
-            arg.Type.IsNullable,
-            arg.Validators
+            isNullable,
+            validators
         );
+    }
 
     public static string GetFullExpression(Option opt) {
+        var isRepeatable = opt.IsRepeatableOption();
         var validators
-            = opt.IsRepeatableOption()
+            = isRepeatable
             ? opt.Validators.Where(v => v.IsElementWiseValidator)
             : opt.Validators.Where(v => !v.IsElementWiseValidator);
+        var isNullable
+            = isRepeatable && opt.Type is MinimalArrayTypeInfo arrType
+            ? arrType.ElementType.IsNullable
+            : opt.Type.IsNullable;
 
         return
             GetValidatingExpression(
                 GetParsingExpression(opt.Parser, opt.DefaultValueExpr),
                 opt.Name,
-                opt.Type.IsNullable,
+                isNullable,
                 validators
             );
     }
@@ -53,6 +68,8 @@ internal static class CodegenHelpers
             ParserInfo.Identity => "__arg",
             ParserInfo.AsBool
                 => ParserInfo.AsBool.FullName + (defaultValueExpr is null ? "(__arg)" : "(__arg, !" + defaultValueExpr + ")"),
+            ParserInfo.DirectMethod { NeedsDelegateWrap: true } dm
+                => "ThrowIfParseError<" + getNonNullableTypeName(targetType) + ">(new System.Func<string, " + getNonNullableTypeName(targetType) + ">(static __s => " + dm.FullName + "(__s)), __arg ?? \"\")",
             ParserInfo.DirectMethod dm
                 => "ThrowIfParseError<" + getNonNullableTypeName(targetType) + ">(" + dm.FullName + ", __arg ?? \"\")",
             ParserInfo.Constructor ctor
@@ -77,7 +94,12 @@ internal static class CodegenHelpers
 
             switch (validator) {
                 case ValidatorInfo.Method method:
-                    funcExpr = method.FullName;
+                    funcExpr = method switch {
+                        { WrapperArgType: null } => method.FullName,
+                        ValidatorInfo.Method.Bool => "static (" + method.WrapperArgType + " __val) => " + method.FullName + "(__val) is true",
+                        ValidatorInfo.Method.Exception => "static (" + method.WrapperArgType + " __val) => " + method.FullName + "(__val)",
+                        _ => method.FullName
+                    };
                     exprStr = method.MethodInfo.Name + "(" + argName + ")";
                     break;
                 case ValidatorInfo.Property prop:

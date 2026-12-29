@@ -77,18 +77,23 @@ public class ParserFinder
         );
     }
 
-    public bool TryGetParserFromName(ParseWithAttribute attr, ITypeSymbol targetType, bool isOption, out ParserInfo parser) {
+    public bool TryGetParserFromName(ParseWithAttribute attr, ITypeSymbol targetType, bool isOption, out ParserInfo parser)
+        => TryGetParserFromName(attr, targetType, isOption, out parser, out _);
+
+    public bool TryGetParserFromName(ParseWithAttribute attr, ITypeSymbol targetType, bool isOption, out ParserInfo parser, out bool isElementParser) {
+        isElementParser = false;
+
         // if this is an repeatable option, the parser is probably for items instead of the array.
         // note: The order of evaluation is important for generics here; though there might be some
         // methods like `T[] Foo<T>(string)`, we don't have *any* way to handle that right now, so
         // this assumption (that the item type is always the more likely target) is probably fine.
-        if (targetType is IArrayTypeSymbol { ElementType: var itemType }) {
-            Debug.Assert(isOption, "GroupBuilder should never try to GetParserFromName for an array argument");
+        if (isOption && targetType is IArrayTypeSymbol { ElementType: var itemType }) {
+            parser = GetParserFromNameCore(attr, itemType, wholeArrayType: targetType);
 
-            parser = GetParserFromNameCore(attr, itemType);
-
-            if (parser is not ParserInfo.Invalid)
+            if (parser is not ParserInfo.Invalid) {
+                isElementParser = true;
                 return true;
+            }
 
             // if it wasn't a valid item parser, maybe it's an array parser?
         }
@@ -109,7 +114,7 @@ public class ParserFinder
         return false;
     }
 
-    ParserInfo GetParserFromNameCore(ParseWithAttribute attr, ITypeSymbol targetType) {
+    ParserInfo GetParserFromNameCore(ParseWithAttribute attr, ITypeSymbol targetType, ITypeSymbol? wholeArrayType = null) {
         var members
             = _compilation
                 .GetMemberGroup(attr.ParserNameExpr)
@@ -117,6 +122,7 @@ public class ParserFinder
                 .ToArray();
 
         ParserInfo? parserInfo = null;
+        int evaluatedCount = 0;
 
         foreach (var method in members) {
             if (method.MethodKind != MethodKind.Ordinary) {
@@ -126,11 +132,20 @@ public class ParserFinder
                 );
             }
 
+            // don't treat an array-returning method as an item parser for object[] / Array[]
+            if (wholeArrayType is not null
+             && !method.IsGenericMethod
+             && method.Parameters.Length == 1
+             && method.ReturnType is IArrayTypeSymbol
+             && _implicitConversionsCache.GetValue(method.ReturnType, wholeArrayType))
+                continue;
+
+            evaluatedCount++;
             if (TryGetParserInfo(method, targetType, out parserInfo))
                 return parserInfo;
         }
 
-        if (members.Length == 1)
+        if (evaluatedCount == 1 && members.Length == 1)
             return parserInfo!;
 
         // if there's more than one methods, better to just say none of them fit
@@ -201,9 +216,11 @@ public class ParserFinder
 
         ParserInfo? parserInfo = null;
 
-        foreach (var ctor in sourceType.Constructors) {
-            if (TryGetCtorParserInfo(ctor, sourceType, out parserInfo))
-                return parserInfo;
+        if (!sourceType.IsAbstract) {
+            foreach (var ctor in sourceType.Constructors) {
+                if (TryGetCtorParserInfo(ctor, sourceType, out parserInfo))
+                    return parserInfo;
+            }
         }
 
         // todo(#7): support extension methods
@@ -295,8 +312,20 @@ public class ParserFinder
         // if this is a generic method, then substitute its type parameter for the target type
         // and do the rest of the checks with that instead.
         // yes, this is pretty inflexible, but it's a start (see #43)
-        if (method.IsGenericMethod)
-            method = method.Construct(targetType);
+        if (method.IsGenericMethod) {
+            if (!method.TryConstructGenericMethod(targetType, _compilation, out var constructed)
+             && !(SymbolUtils.IsNullableValue(targetType)
+                  && method.TryConstructGenericMethod(targetType.UnwrapNullable(), _compilation, out constructed))) {
+                parser = new ParserInfo.Invalid(
+                    Diagnostics.ParserHasToReturnTargetType,
+                    targetType.GetErrorName(),
+                    method.ReturnType.GetErrorName()
+                );
+                return false;
+            }
+
+            method = constructed;
+        }
 
         // todo: we can probably replace this check with a simpler one for generic methods,
         // since it's very likely the return type is the type parameter we reified with the target type
@@ -316,15 +345,24 @@ public class ParserFinder
         var containingTypeFullName = SymbolInfoCache.GetFullTypeName(method.ContainingType);
         var methodName
             = method.IsGenericMethod
-            ? $"{containingTypeFullName}.{method.Name}<{targetTypeInfo.FullName}>"
+            ? $"{containingTypeFullName}.{method.Name}<{MinimalTypeInfo.FromSymbol(method.TypeArguments[0]).FullName}>"
             : $"{containingTypeFullName}.{method.Name}";
 
-        parser = new ParserInfo.DirectMethod(methodName, targetTypeInfo);
+        var unwrappedTarget = targetType.UnwrapNullable();
+        var conv = _compilation.ClassifyConversion(method.ReturnType, unwrappedTarget);
+        var canUseMethodGroup
+            = conv.IsIdentity
+            || (conv.IsImplicit && conv.IsReference)
+            || (SymbolUtils.IsNullableValue(targetType) && SymbolUtils.Equals(method.ReturnType, targetType));
+
+        parser = new ParserInfo.DirectMethod(methodName, targetTypeInfo) {
+            NeedsDelegateWrap = !canUseMethodGroup
+        };
         return true;
     }
 
     bool TryGetCtorParserInfo(IMethodSymbol ctor, ITypeSymbol targetType, out ParserInfo parser) {
-        if (ctor.Parameters.Length != 1) {
+        if (ctor.Parameters.Length != 1 || ctor.ContainingType.IsAbstract) {
             parser = new ParserInfo.Invalid(Diagnostics.CouldntFindAutoParser);
             return false;
         }
@@ -364,8 +402,19 @@ public class ParserFinder
         // if this is a generic method, then substitute its type parameter for the target type
         // and do the rest of the checks with that instead.
         // yes, this is pretty inflexible, but it's a start (see #43)
-        if (method.IsGenericMethod)
-            method = method.Construct(targetType);
+        if (method.IsGenericMethod) {
+            if (!method.TryConstructGenericMethod(targetType, _compilation, out var constructed)
+             && !(SymbolUtils.IsNullableValue(targetType)
+                  && method.TryConstructGenericMethod(targetType.UnwrapNullable(), _compilation, out constructed))) {
+                parser = new ParserInfo.Invalid(
+                    Diagnostics.IndirectParserWrongTargetType,
+                    targetType.GetErrorName()
+                );
+                return false;
+            }
+
+            method = constructed;
+        }
 
         // the return type should be exactly bool
         if (method.ReturnType.SpecialType != SpecialType.System_Boolean) {
@@ -382,7 +431,8 @@ public class ParserFinder
         }
 
         // and its type should always be the same as the target type (out parameters can't be co- or contra- variant)
-        if (!SymbolUtils.Equals(outParam.Type, targetType)) {
+        if (!SymbolUtils.Equals(outParam.Type, targetType)
+         && !SymbolUtils.Equals(outParam.Type, targetType.UnwrapNullable())) {
             parser = new ParserInfo.Invalid(
                 Diagnostics.IndirectParserWrongTargetType,
                 targetType.GetErrorName()
@@ -397,7 +447,7 @@ public class ParserFinder
         //           but that's pretty niche and already not really well supported
         var methodName
             = method.IsGenericMethod
-            ? $"{containingTypeFullName}.{method.Name}<{targetTypeInfo.FullName}>"
+            ? $"{containingTypeFullName}.{method.Name}<{MinimalTypeInfo.FromSymbol(method.TypeArguments[0]).FullName}>"
             : $"{containingTypeFullName}.{method.Name}";
 
         parser = new ParserInfo.BoolOutMethod(methodName,targetTypeInfo);

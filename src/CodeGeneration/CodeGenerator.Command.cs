@@ -71,9 +71,11 @@ internal sealed partial class CodeGenerator
 
         var arg = cmd.ParamsArg;
         var argType = (arg.Type as MinimalArrayTypeInfo)!;
+        var elemType = argType.ElementType;
+        var elemTypeStr = elemType.FullName + (elemType.IsNullable && elemType is not MinimalNullableValueTypeInfo ? "?" : "");
 
         sb.Append(@"
-        private static readonly List<").Append(argType.ElementType).Append(@"> _params = new();
+        private static readonly List<").Append(elemTypeStr).Append(@"> _params = new();
         internal static readonly Action<string> _addParams = static __arg => _params.Add(")
             .Append(CodegenHelpers.GetFullExpression(arg)).Append(@");
         internal const bool _hasParams = true;").AppendLine();
@@ -167,12 +169,34 @@ internal sealed partial class CodeGenerator
 
         sb.Append(@"{ FlushState(); ");
 
+        var paramsArrayValidators
+            = cmd.HasParams && cmd.ParamsArg is { } pArg
+            ? pArg.Validators.Where(v => !v.IsElementWiseValidator).ToArray()
+            : [];
+
+        if (paramsArrayValidators.Length > 0) {
+            var paramsArg = cmd.ParamsArg!;
+            var paramsExpr = CodegenHelpers.GetValidatingExpression(
+                "_params.ToArray()",
+                paramsArg.Name,
+                paramsArg.Type.IsNullable,
+                paramsArrayValidators
+            );
+
+            sb.Append(paramsArg.Type.FullName)
+                .Append(" __paramsArr; try { __paramsArr = ")
+                .Append(paramsExpr)
+                .Append(@"; } catch (EnvironmentExitException) { throw; } catch (Exception e) { return ExitWithError(""Invalid values for argument '{0}': {1}"", """)
+                .Append(paramsArg.Name)
+                .Append(@""", e.Message); } ");
+        }
+
         var argList = new string[methodParams.Length];
 
         for (int i = 0; i < methodParams.Length; i++) {
             argList[i]
                 = methodParams[i].IsParams
-                    ? "_params.ToArray()"
+                    ? (paramsArrayValidators.Length > 0 ? "__paramsArr" : "_params.ToArray()")
                     : "@" + methodParams[i].Name + "!";
         }
 

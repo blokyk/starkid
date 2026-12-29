@@ -21,7 +21,10 @@ public abstract record ParserInfo
 
     public sealed record BoolOutMethod(string FullName, MinimalTypeInfo TargetType) : ParserInfo;
     public sealed record Constructor(MinimalTypeInfo TargetType) : ParserInfo;
-    public record DirectMethod(string FullName, MinimalTypeInfo TargetType) : ParserInfo;
+    public record DirectMethod(string FullName, MinimalTypeInfo TargetType) : ParserInfo
+    {
+        internal bool NeedsDelegateWrap { get; init; }
+    }
     public record Identity(MinimalTypeInfo TargetType) : ParserInfo;
 
     public sealed record Invalid(DiagnosticDescriptor Descriptor, params object[] MessageArgs) : ParserInfo

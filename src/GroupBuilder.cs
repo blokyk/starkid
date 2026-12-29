@@ -243,13 +243,13 @@ internal sealed class GroupBuilder
 
         var type = GetTypeForSymbol(symbol);
 
-        if (!TryGetParser(attrInfo.ParseWith, type, symbol, isOption: true, out var parser))
+        if (!TryGetParser(attrInfo.ParseWith, type, symbol, isOption: true, out var parser, out var isRepeatable))
             return false;
 
-        if (!TryGetMethodValidators(attrInfo.ValidateWithList.Array, type, symbol, out var methodValidators))
+        if (!TryGetMethodValidators(attrInfo.ValidateWithList.Array, type, symbol, allowElementWise: isRepeatable, out var methodValidators))
             return false;
 
-        if (!TryGetPropertyValidators(attrInfo.ValidatePropList.Array, type, symbol, out var propValidators))
+        if (!TryGetPropertyValidators(attrInfo.ValidatePropList.Array, type, symbol, allowElementWise: isRepeatable, out var propValidators))
             return false;
 
         var typeMinInfo = MinimalTypeInfo.FromSymbol(type);
@@ -270,7 +270,8 @@ internal sealed class GroupBuilder
                 defaultValStr
             ) {
                 Validators = allValidators.ToValueArray(),
-                Description = docInfo?.Summary
+                Description = docInfo?.Summary,
+                IsRepeatable = false
             };
 
             return true;
@@ -287,7 +288,8 @@ internal sealed class GroupBuilder
         ) {
             Validators = allValidators.ToValueArray(),
             Description = docInfo?.Summary,
-            CustomArgName = argName
+            CustomArgName = argName,
+            IsRepeatable = isRepeatable
         };
 
         return true;
@@ -303,13 +305,13 @@ internal sealed class GroupBuilder
             ? itemType
             : param.Type;
 
-        if (!TryGetParser(attrList.ParseWith, parserTargetType, param, isOption: false, out var parser))
+        if (!TryGetParser(attrList.ParseWith, parserTargetType, param, isOption: false, out var parser, out _))
             return false;
 
-        if (!TryGetMethodValidators(attrList.ValidateWithList.Array, param.Type, param, out var methodValidators))
+        if (!TryGetMethodValidators(attrList.ValidateWithList.Array, param.Type, param, allowElementWise: param.IsParams, out var methodValidators))
             return false;
 
-        if (!TryGetPropertyValidators(attrList.ValidatePropList.Array, param.Type, param, out var propValidators))
+        if (!TryGetPropertyValidators(attrList.ValidatePropList.Array, param.Type, param, allowElementWise: param.IsParams, out var propValidators))
             return false;
 
         var paramMinInfo = MinimalParameterInfo.FromSymbol(param);
@@ -333,9 +335,11 @@ internal sealed class GroupBuilder
         ITypeSymbol type,
         ISymbol symbol,
         bool isOption,
-        [NotNullWhen(true)] out ParserInfo? parser
+        [NotNullWhen(true)] out ParserInfo? parser,
+        out bool isRepeatable
     ) {
         parser = null;
+        isRepeatable = false;
         if (attr is null) {
             var targetType = type;
 
@@ -355,6 +359,7 @@ internal sealed class GroupBuilder
                 }
 
                 targetType = itemType;
+                isRepeatable = true;
             }
 
             if (!_parserFinder.TryFindParserForType(targetType, symbol.GetDefaultLocation(), out parser))
@@ -363,7 +368,7 @@ internal sealed class GroupBuilder
             // in the case of arguments, no need to check afterwards if
             // it's element-wise since passing `isOption = false` ensures
             // that it'll get rejected anyway
-            if (!_parserFinder.TryGetParserFromName(attr, type, isOption, out parser))
+            if (!_parserFinder.TryGetParserFromName(attr, type, isOption, out parser, out isRepeatable))
                 return false;
         }
 
@@ -374,6 +379,7 @@ internal sealed class GroupBuilder
         ImmutableArray<ValidateWithAttribute> attrs,
         ITypeSymbol type,
         ISymbol _,
+        bool allowElementWise,
         out ImmutableArray<ValidatorInfo> validators
     ) {
         validators = [];
@@ -384,7 +390,7 @@ internal sealed class GroupBuilder
         var builder = ImmutableArray.CreateBuilder<ValidatorInfo>(attrs.Length);
 
         for (int i = 0; i < attrs.Length; i++) {
-            if (!_validatorFinder.TryGetValidator(attrs[i], type, out var validator))
+            if (!_validatorFinder.TryGetValidator(attrs[i], type, out var validator, allowElementWise))
                 return false;
             builder.Add(validator);
         }
@@ -397,6 +403,7 @@ internal sealed class GroupBuilder
         ImmutableArray<ValidatePropAttribute> attrs,
         ITypeSymbol type,
         ISymbol _,
+        bool allowElementWise,
         out ImmutableArray<ValidatorInfo> validators
     ) {
         validators = [];
@@ -407,7 +414,7 @@ internal sealed class GroupBuilder
         var builder = ImmutableArray.CreateBuilder<ValidatorInfo>(attrs.Length);
 
         for (int i = 0; i < attrs.Length; i++) {
-            if (!_validatorFinder.TryGetValidator(attrs[i], type, out var validator))
+            if (!_validatorFinder.TryGetValidator(attrs[i], type, out var validator, allowElementWise))
                 return false;
             builder.Add(validator);
         }

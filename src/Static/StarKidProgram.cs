@@ -204,9 +204,19 @@ partial class StarKidProgram
             if (!_hasParams)
                 return false;
 
-            _addParams(arg);
-            _paramsCount++;
-            return true;
+            try {
+                _addParams(arg);
+                _paramsCount++;
+                return true;
+            } catch (EnvironmentExitException) {
+                throw;
+            } catch (Exception e) {
+                ExitWithError(
+                    "Expression '{0}' is not a valid value for this argument: {1}",
+                    arg, e.Message
+                );
+                return false;
+            }
         }
     }
 
