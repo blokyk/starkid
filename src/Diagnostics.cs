@@ -613,6 +613,16 @@ internal static class Diagnostics {
             true
         );
 
+    public static readonly DiagnosticDescriptor ValidatorSkipsParserNull
+        = new(
+            "CLI506",
+            "Validator skips null values from the parser",
+            "Validator '{0}' is skipped when the parser produces null. Use a parameter of type '{1}' to validate null values.",
+            "StarKid.Analysis",
+            DiagnosticSeverity.Warning,
+            true
+        );
+
     public static readonly DiagnosticDescriptor ValidateWithMustBeNameOfExpr
         = new(
             "CLI599",

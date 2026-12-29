@@ -67,18 +67,36 @@ public partial class StarKidGenerator : IIncrementalGenerator
         //
         // todo: we could also make another pipeline to get the xml docs and use a similar strategy to merge back
         // we'd have to do that for every symbol with either [Command], [CommandGroup], or [Option]
-        var groupsSource
+        var groupResults
             = context
                 .SyntaxProvider
                 .ForAttributeWithMetadataName(
                     _cmdGroupAttributeName,
                     (node, _) => node is ClassDeclarationSyntax,
-                    (ctx, _) =>
-                        DataOrDiagnostics.From(addDiag =>
-                            CreateGroup((INamedTypeSymbol)ctx.TargetSymbol, ctx.SemanticModel, addDiag)
-                        )
+                    (ctx, _) => {
+                        var warnings = ImmutableArray.CreateBuilder<Diagnostic>();
+                        var result = DataOrDiagnostics.From(addDiag => CreateGroup(
+                            (INamedTypeSymbol)ctx.TargetSymbol,
+                            ctx.SemanticModel,
+                            diag => {
+                                if (diag.Severity == DiagnosticSeverity.Warning)
+                                    warnings.Add(diag);
+                                else
+                                    addDiag(diag);
+                            }
+                        ));
+                        return (Result: result, Warnings: warnings.DrainToImmutableValueArray());
+                    }
                 )
                 .WithTrackingName("starkid_group_building");
+
+        // Report warnings without discarding the group needed for code generation.
+        context.RegisterSourceOutput(groupResults, static (spc, group) => {
+            foreach (var warning in group.Warnings)
+                spc.ReportDiagnostic(warning);
+        });
+
+        var groupsSource = groupResults.Select(static (group, _) => group.Result);
 
         var groupTreeSource
             = groupsSource

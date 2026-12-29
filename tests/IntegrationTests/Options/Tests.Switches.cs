@@ -1,3 +1,5 @@
+using StarKid.Generated;
+
 namespace StarKid.Tests.Options;
 
 public static partial class Main {
@@ -11,6 +13,13 @@ public static partial class Main {
     [Option("parsed-switch")] public static bool ParsedSwitch { get; set; }
 
     [Option("auto-switch")] public static bool? AutoSwitch { get; set; }
+
+    internal static bool? ParseNullableSwitch(string s) => s == "auto" ? null : bool.Parse(s);
+    internal static bool MustSpecifySwitchValue(bool? value) => value.HasValue;
+
+    [ParseWith(nameof(ParseNullableSwitch))]
+    [ValidateWith(nameof(MustSpecifySwitchValue), ErrorMessage = "Switch value cannot be null")]
+    [Option("nullable-parsed-switch")] public static bool? NullableParsedSwitch { get; set; } = true;
 }
 
 public partial class Tests
@@ -73,6 +82,18 @@ public partial class Tests
 
             TestMainDummy("--auto-switch=false");
             AssertStateChange(new { AutoSwitch = false });
+        }
+
+        [Fact]
+        public void NullableParsedSwitchValidatesNullAndAcceptsBareFlag() {
+            Assert.Equal(0, StarKidProgram.TestMain("--nullable-parsed-switch=false", "dummy"));
+            AssertStateChange(new { NullableParsedSwitch = false });
+
+            Assert.Equal(0, StarKidProgram.TestMain("--nullable-parsed-switch", "dummy"));
+            AssertStateChange(new { NullableParsedSwitch = true });
+
+            Assert.Equal(1, StarKidProgram.TestMain(["--nullable-parsed-switch=auto", "dummy"], out _, out var error));
+            Assert.Contains("Switch value cannot be null", error);
         }
     }
 }

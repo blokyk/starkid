@@ -319,7 +319,9 @@ public class ParserFinder
             ? $"{containingTypeFullName}.{method.Name}<{targetTypeInfo.FullName}>"
             : $"{containingTypeFullName}.{method.Name}";
 
-        parser = new ParserInfo.DirectMethod(methodName, targetTypeInfo);
+        parser = new ParserInfo.DirectMethod(methodName, targetTypeInfo) {
+            CanProduceNullValue = SymbolUtils.IsNullableValue(method.ReturnType)
+        };
         return true;
     }
 
@@ -400,7 +402,9 @@ public class ParserFinder
             ? $"{containingTypeFullName}.{method.Name}<{targetTypeInfo.FullName}>"
             : $"{containingTypeFullName}.{method.Name}";
 
-        parser = new ParserInfo.BoolOutMethod(methodName,targetTypeInfo);
+        parser = new ParserInfo.BoolOutMethod(methodName, targetTypeInfo) {
+            CanProduceNullValue = SymbolUtils.IsNullableValue(outParam.Type)
+        };
 
         return true;
     }

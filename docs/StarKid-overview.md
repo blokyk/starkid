@@ -478,6 +478,12 @@ whether it exists or not.
 In terms of restrictions, validators have mostly the same limitations
 as manual parsers (in addition to [StarKid's general restrictions](#restrictions))
 
+For a nullable value type such as `int?`, a validator that accepts `int`
+runs only when the parsed value has a value. StarKid reports `CLI506` if
+a parser can produce `null` and that value would cause the validator to be
+skipped. To validate `null` explicitly, declare the validator parameter as
+`int?`.
+
 ## Advanced notions
 
 ### Repeatable options

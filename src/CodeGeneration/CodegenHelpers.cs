@@ -16,7 +16,7 @@ internal static class CodegenHelpers
         => GetValidatingExpression(
             GetParsingExpression(arg.Parser, arg.DefaultValueExpr),
             arg.Name,
-            arg.Type.IsNullable,
+            arg.Type,
             arg.Validators
         );
 
@@ -30,7 +30,7 @@ internal static class CodegenHelpers
             GetValidatingExpression(
                 GetParsingExpression(opt.Parser, opt.DefaultValueExpr),
                 opt.Name,
-                opt.Type.IsNullable,
+                opt.Type,
                 validators
             );
     }
@@ -52,7 +52,7 @@ internal static class CodegenHelpers
         expr += parser switch {
             ParserInfo.Identity => "__arg",
             ParserInfo.AsBool
-                => ParserInfo.AsBool.FullName + (defaultValueExpr is null ? "(__arg)" : "(__arg, !" + defaultValueExpr + ")"),
+                => ParserInfo.AsBool.FullName + (defaultValueExpr is null or "null" ? "(__arg)" : "(__arg, !" + defaultValueExpr + ")"),
             ParserInfo.DirectMethod dm
                 => "ThrowIfParseError<" + getNonNullableTypeName(targetType) + ">(" + dm.FullName + ", __arg ?? \"\")",
             ParserInfo.Constructor ctor
@@ -62,13 +62,14 @@ internal static class CodegenHelpers
             _ => throw new Exception(parser.GetType().Name + " is not a supported ParserInfo type."),
         };
 
-        if (targetType.IsNullable && defaultValueExpr is not null)
+        if (targetType.IsNullable && defaultValueExpr is not null
+            && (targetType is not MinimalNullableValueTypeInfo || parser.CanProduceNullValue))
             expr = '(' + expr + " ?? " + defaultValueExpr + ')';
 
         return expr;
     }
 
-    public static string GetValidatingExpression(string argExpr, string argName, bool isNullable, IEnumerable<ValidatorInfo> validators) {
+    public static string GetValidatingExpression(string argExpr, string argName, MinimalTypeInfo type, IEnumerable<ValidatorInfo> validators) {
         var currExpr = argExpr;
 
         foreach (var validator in validators) {
@@ -78,6 +79,12 @@ internal static class CodegenHelpers
             switch (validator) {
                 case ValidatorInfo.Method method:
                     funcExpr = method.FullName;
+                    if (type is MinimalNullableValueTypeInfo nullableType) {
+                        var inputType = method.MethodInfo.Parameters[0].Type is MinimalNullableValueTypeInfo
+                            ? nullableType.FullName
+                            : nullableType.ValueType.FullName;
+                        funcExpr = "static (" + inputType + " __value) => " + funcExpr + "(__value)";
+                    }
                     exprStr = method.MethodInfo.Name + "(" + argName + ")";
                     break;
                 case ValidatorInfo.Property prop:
@@ -89,7 +96,11 @@ internal static class CodegenHelpers
                     throw new Exception(validator.GetType().Name + " is not a supported ValidatorInfo type.");
             }
 
-            var throwFunc = isNullable ? "ThrowIfNotValidNullable(" : "ThrowIfNotValid(";
+            var throwFunc = type switch {
+                MinimalNullableValueTypeInfo nullable => "ThrowIfNotValidNullable<" + nullable.ValueType.FullName + ">(",
+                { IsNullable: true } => "ThrowIfNotValidNullable(",
+                _ => "ThrowIfNotValid(",
+            };
 
             var msg = validator.Message is null ? "null" : SymbolDisplay.FormatLiteral(validator.Message, quote: true);
 

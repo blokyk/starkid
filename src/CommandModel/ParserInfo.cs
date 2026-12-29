@@ -5,6 +5,7 @@ namespace StarKid.Generator.CommandModel;
 public abstract record ParserInfo
 {
     public abstract MinimalTypeInfo TargetType { get; init; }
+    public bool CanProduceNullValue { get; init; }
 
     public sealed record AsBool : DirectMethod
     {

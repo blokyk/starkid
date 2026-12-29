@@ -246,7 +246,7 @@ internal sealed class GroupBuilder
         if (!TryGetParser(attrInfo.ParseWith, type, symbol, isOption: true, out var parser))
             return false;
 
-        if (!TryGetMethodValidators(attrInfo.ValidateWithList.Array, type, symbol, out var methodValidators))
+        if (!TryGetMethodValidators(attrInfo.ValidateWithList.Array, type, parser, symbol, out var methodValidators))
             return false;
 
         if (!TryGetPropertyValidators(attrInfo.ValidatePropList.Array, type, symbol, out var propValidators))
@@ -262,6 +262,7 @@ internal sealed class GroupBuilder
         // if it's a flag
         if (typeMinInfo.SpecialType == SpecialType.System_Boolean) {
             option = new Flag(
+                typeMinInfo,
                 longName,
                 shortName,
                 isGlobal,
@@ -306,7 +307,7 @@ internal sealed class GroupBuilder
         if (!TryGetParser(attrList.ParseWith, parserTargetType, param, isOption: false, out var parser))
             return false;
 
-        if (!TryGetMethodValidators(attrList.ValidateWithList.Array, param.Type, param, out var methodValidators))
+        if (!TryGetMethodValidators(attrList.ValidateWithList.Array, param.Type, parser, param, out var methodValidators))
             return false;
 
         if (!TryGetPropertyValidators(attrList.ValidatePropList.Array, param.Type, param, out var propValidators))
@@ -373,7 +374,8 @@ internal sealed class GroupBuilder
     private bool TryGetMethodValidators(
         ImmutableArray<ValidateWithAttribute> attrs,
         ITypeSymbol type,
-        ISymbol _,
+        ParserInfo parser,
+        ISymbol symbol,
         out ImmutableArray<ValidatorInfo> validators
     ) {
         validators = [];
@@ -382,10 +384,24 @@ internal sealed class GroupBuilder
             return true;
 
         var builder = ImmutableArray.CreateBuilder<ValidatorInfo>(attrs.Length);
+        var nullableOperand = parser.CanProduceNullValue
+            && symbol is not IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: not null }
+            ? MinimalTypeInfo.FromSymbol(type) as MinimalNullableValueTypeInfo
+            : null;
 
         for (int i = 0; i < attrs.Length; i++) {
             if (!_validatorFinder.TryGetValidator(attrs[i], type, out var validator))
                 return false;
+
+            if (nullableOperand is not null && validator is ValidatorInfo.Method method
+                && method.MethodInfo.Parameters[0].Type == nullableOperand.ValueType) {
+                _addDiagnostic(Diagnostic.Create(
+                    Diagnostics.ValidatorSkipsParserNull,
+                    attrs[i].ValidatorNameExpr.GetLocation(),
+                    method.MethodInfo.Name,
+                    type.GetErrorName()
+                ));
+            }
             builder.Add(validator);
         }
 

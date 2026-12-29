@@ -29,6 +29,9 @@ internal static partial class StarKidProgram
             AutoSwitch = default;
             hasAutoSwitchActionBeenTriggered = false;
 
+            NullableParsedSwitch = true;
+            hasNullableParsedSwitchActionBeenTriggered = false;
+
             GlobalSwitch = false;
             hasGlobalSwitchActionBeenTriggered = false;
 

@@ -85,7 +85,7 @@ internal sealed partial class CodeGenerator
         foreach (var arg in cmd.Arguments) {
             sb
             .Append("\t\tprivate static ")
-            .Append(arg.Type.FullName + (arg.Type.IsNullable ? "?" : ""))
+            .Append(arg.Type.FullName + (arg.Type is not MinimalNullableValueTypeInfo && arg.Type.IsNullable ? "?" : ""))
             .Append(" @")
             .Append(arg.BackingSymbol.Name);
 

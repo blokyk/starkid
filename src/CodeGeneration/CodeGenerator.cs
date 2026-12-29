@@ -256,7 +256,7 @@ partial class StarKidProgram
             var validatingExpr = CodegenHelpers.GetValidatingExpression(
                 opt.BackingSymbol.Name + "Builder",
                 opt.Name,
-                opt.Type.IsNullable,
+                opt.Type,
                 opt.Validators.Where(v => !v.IsElementWiseValidator)
             );
 

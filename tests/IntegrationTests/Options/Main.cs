@@ -9,6 +9,7 @@ public static partial class Main {
             TrueSwitch,
             ParsedSwitch,
             AutoSwitch,
+            NullableParsedSwitch,
             GlobalSwitch,
 
             StringOption,
