@@ -12,7 +12,7 @@ StarKid allows you to write code that matches perfectly your command line interf
 
 It also includes a bunch of mechanisms to make parsing and validating options/args easier, so you never have to string-type anything, you can simply use the appropriate type for everything instead of writing walls of `if-then-throw`s at the start of every method.
 
-## Getting started 🚀
+## Getting started
 
 StarKid is just like most other source generators and requires no additional dependency. You can install it just like a normal package, with:
 
@@ -22,7 +22,7 @@ dotnet add package Blokyk.StarKid
 
 That's it! For a quick tutorial, check out [Your first app with StarKid](docs/Your-first-app-with-StarKid.md), or have a look through the TL;DR docs below. If you want to deep-dive directly in, you can check out the [overview](docs/StarKid-overview.md) and the rest of the [docs folder](docs/)
 
-## TL;DR docs 📖
+## TL;DR docs
 
 ```csharp
 using StarKid;
@@ -73,8 +73,17 @@ One thing to note is that this generator does not simply replace your declaratio
 
 For now, I don't actually plan on maintaining this any further than I need to for my personal projects, but I'm completely open to hearing about any issues or requests you might have, so feel free to create an issue/PR and I'll try to take a look at it!
 
-## Disclaimer ⚠️
+## Disclaimer
 
 You probably shouldn't actually use this for anything serious. While I've put a lot of effort into it, it is still pretty brittle in some cases; and although StarKid's design has gone through multiple iterations, it is fairly opinionated, goes against some of C#'s coding conventions, and can quickly lead to unmaintainable code if not planned carefully. I personally encourage partial classes split into files and folders reflecting your CLI's structure.
 
 In addition, it is not fit for every case or app in the world: it heavily discourages "one root command, a thousand options"-kind of CLI. If you're trying to write a GCC-style CLI with a thousand different flags, this is probably not the library for you.
+
+## Contributing
+
+Both issues and PRs are more than welcome, as long as they are fully human-made (a.k.a. [AI:0](https://0rwx.com/)) :)
+
+(I am aware that contributing *code* might be a little hard given the amount of spaghetti here. Issues are very much welcome though, I'll try my best to solve your problem asap!)
+
+> [!WARN]
+> Any contributions made with LLMs might be closed immediately, be treated as extremely low-priority, or be shamelessly reused without credits (you didn't write the code, you don't get the credit :p).
