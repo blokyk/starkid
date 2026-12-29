@@ -14,11 +14,9 @@ public static partial class Main {
 
     [Option("auto-parsed-nullable-struct-opt")] public static Int128? AutoParsedNullableStructOption { get; set; }
 
-#pragma warning disable CS8618 // see #41
     [Option("repeatable-str-opt")] public static string[] RepeatableStringOption { get; set; }
 
     [Option("repeatable-auto-opt")] public static int[] RepeatableAutoOption { get; set; }
-#pragma warning restore
 }
 
 public partial class Tests {

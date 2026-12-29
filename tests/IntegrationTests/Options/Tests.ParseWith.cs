@@ -29,10 +29,8 @@ public static partial class Main {
     [Option("direct-parsed-nullable-struct-opt")]
     [ParseWith(nameof(Int32.Parse))] public static int? DirectParsedNullableStructOption { get; set; }
 
-#pragma warning disable CS8618 // see #41
     [ParseWith(nameof(StringToUpper))]
     [Option("repeat-manual-item-opt")] public static string[] RepeatManualItemOption { get; set; }
-#pragma warning restore
 
     public static char[] AsUpperCharArray(string s) => s.ToUpper().ToCharArray();
     [ParseWith(nameof(AsUpperCharArray))]
@@ -42,10 +40,8 @@ public static partial class Main {
     [ParseWith(nameof(ParseNumber))]
     [Option("generic-parser-opt")] public static int GenericParserOption { get; set; }
 
-#pragma warning disable CS8618 // see #41
     [ParseWith(nameof(ParseNumber))]
     [Option("repeatable-generic-parser-opt")] public static int[] RepeatableGenericParserOption { get; set; }
-#pragma warning restore
 
     #endregion
 
